@@ -1,0 +1,2 @@
+# Configuração JSON
+Obrigatórios: role (texto não vazio), core_questions (lista não vazia). Recomendados: language, duration_minutes, difficulty, type, competencies, candidate_context, job_context, interviewer_rules. Cada pergunta pode conter question, objective e follow_up_triggers. Idioma e duração selecionados na interface prevalecem sobre o plano. Consulte interviews/template.json. A validação é estrutural mínima; o conteúdo é tratado como orientação ao entrevistador.

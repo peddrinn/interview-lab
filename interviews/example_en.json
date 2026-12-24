@@ -1,0 +1,33 @@
+{
+  "role": "Product Manager",
+  "language": "en",
+  "difficulty": "advanced",
+  "type": "behavioral",
+  "duration_minutes": 20,
+  "competencies": [
+    "Prioritization",
+    "Leadership",
+    "Stakeholder management",
+    "Impact"
+  ],
+  "candidate_context": "",
+  "job_context": "",
+  "core_questions": [
+    {
+      "question": "Tell me about a difficult prioritization decision.",
+      "objective": "Seek specific evidence and measurable outcomes"
+    },
+    {
+      "question": "Describe a conflict with a senior stakeholder.",
+      "objective": "Seek specific evidence and measurable outcomes"
+    },
+    {
+      "question": "Tell me about a product decision that failed.",
+      "objective": "Seek specific evidence and measurable outcomes"
+    }
+  ],
+  "interviewer_rules": [
+    "Ask one question at a time",
+    "Do not coach"
+  ]
+}

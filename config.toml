@@ -1,0 +1,7 @@
+[llm]
+base_url = "https://chat.maritaca.ai/api"
+model = "s5"
+timeout = 45
+[tts]
+model = "models/kokoro-v1.0.onnx"
+voices = "models/voices-v1.0.bin"
