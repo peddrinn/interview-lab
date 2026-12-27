@@ -5,3 +5,16 @@ timeout = 45
 [tts]
 model = "models/kokoro-v1.0.onnx"
 voices = "models/voices-v1.0.bin"
+
+[stt]
+# Full response, resident model: measured best trade-off on the 930MX.
+backend = "vulkan"
+model = "models/ggml-small-q5_1.bin"
+vulkan_device = "1"
+gpu_name = "NVIDIA GeForce 930MX"
+threads = 2
+timeout = 600
+max_record_seconds = 300
+# Empty selects the system's default mic. Use an index from sounddevice.query_devices() if necessary.
+device = ""
+# Optional override: runner = "native/bin/stt-runner-vulkan"

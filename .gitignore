@@ -7,3 +7,14 @@ models/*
 sessions/*
 !sessions/.gitkeep
 interviews/private/
+
+# Native runtime, temporary test data and private content
+/native/bin/
+/recordings/
+/results/
+/stream-results/
+/.stt-build/
+/interviews/*
+!/interviews/example_en.json
+!/interviews/example_pt.json
+!/interviews/template.json
