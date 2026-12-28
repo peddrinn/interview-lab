@@ -22,6 +22,9 @@ LIB="$(find -L "$BUILD" -type f -name libwhisper.so -print -quit)"
 [[ -n "$LIB" ]] || {
   echo "libwhisper.so não encontrada; compile o laboratório com BUILD_SHARED_LIBS=ON." >&2; exit 2;
 }
+GGML="$(find -L "$BUILD" -type f -name libggml.so -print -quit)"
+BASE="$(find -L "$BUILD" -type f -name libggml-base.so -print -quit)"
+[[ -n "$GGML" && -n "$BASE" ]] || { echo "libggml.so/libggml-base.so ausentes." >&2; exit 2; }
 mkdir -p "$ROOT/native/bin" "$ROOT/models"
 args=()
 while IFS= read -r dir; do
@@ -32,7 +35,7 @@ BIN="$ROOT/native/bin/stt-runner-$BACKEND"
 TMP="$(mktemp "$ROOT/native/bin/.stt-runner-XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
 "${CXX:-g++}" -O2 -std=c++17 -I"$SRC/include" -I"$SRC/ggml/include" \
-  "$ROOT/native/stt_runner.cpp" "$LIB" "${args[@]}" -pthread -o "$TMP"
+  "$ROOT/native/stt_runner.cpp" "$LIB" "$GGML" "$BASE" "${args[@]}" -pthread -o "$TMP"
 chmod +x "$TMP"
 if ldd "$TMP" | grep -q 'not found'; then
   ldd "$TMP" >&2; echo "Há bibliotecas compartilhadas ausentes." >&2; exit 3

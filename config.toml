@@ -7,11 +7,11 @@ model = "models/kokoro-v1.0.onnx"
 voices = "models/voices-v1.0.bin"
 
 [stt]
-# Full response, resident model: measured best trade-off on the 930MX.
-backend = "vulkan"
+# Full response, resident model. Auto prefers a verified Vulkan GPU if available.
+backend = "auto"
 model = "models/ggml-small-q5_1.bin"
-vulkan_device = "1"
-gpu_name = "NVIDIA GeForce 930MX"
+vulkan_device = "auto"
+gpu_name = ""
 threads = 2
 timeout = 600
 max_record_seconds = 300

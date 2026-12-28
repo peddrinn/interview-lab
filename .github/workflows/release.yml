@@ -1,0 +1,92 @@
+name: Native releases
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.backend }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # Vulkan is optional for beta distribution; CPU builds must pass.
+    continue-on-error: ${{ matrix.backend == 'vulkan' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        backend: [cpu, vulkan]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check release tag
+        shell: python
+        run: |
+          import os, tomllib
+          with open("pyproject.toml", "rb") as f:
+              version = tomllib.load(f)["project"]["version"]
+          assert os.environ["GITHUB_REF_NAME"] == "v"+version
+      - name: Prepare Vulkan SDK (optional GPU build)
+        if: matrix.backend == 'vulkan'
+        uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff
+        with:
+          version: '1.4.341.1'
+          cache: true
+      - name: Prepare SPIRV-Headers CMake package
+        if: matrix.backend == 'vulkan'
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch vulkan-sdk-1.4.341.0 https://github.com/KhronosGroup/SPIRV-Headers.git spirv-headers
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S spirv-headers -B spirv-build "-DCMAKE_INSTALL_PREFIX=$PWD/spirv-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install spirv-build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CMAKE_PREFIX_PATH=$PWD/spirv-install" >> $env:GITHUB_ENV
+      - name: Build portable native worker
+        run: python scripts/build_native.py --backend ${{ matrix.backend }} --output staging --jobs 2
+      - name: CPU native smoke test
+        if: matrix.backend == 'cpu'
+        shell: pwsh
+        run: |
+          $exe = if ($IsWindows) { "stt-runner-cpu.exe" } else { "stt-runner-cpu" }
+          python scripts/native_smoke.py "staging/$exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package
+        run: python scripts/package_native.py --backend ${{ matrix.backend }} --input staging --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.backend }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: dist
+      - name: Require both CPU packages
+        run: |
+          test -f dist/interview-lab-windows-x86_64-cpu.zip
+          test -f dist/interview-lab-linux-x86_64-cpu.zip
+          test -f dist/interview-lab-windows-x86_64-cpu.zip.sha256
+          test -f dist/interview-lab-linux-x86_64-cpu.zip.sha256
+          (cd dist && sha256sum -c *.sha256)
+      - name: Publish beta release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease \
+            --title "Interview Lab $GITHUB_REF_NAME (beta)" \
+            --notes "Desktop interview practice for Windows and Linux x86-64. Follow README.md. CPU runners passed native smoke tests in CI; Vulkan binaries are optional and real GPU compatibility still requires beta testing."

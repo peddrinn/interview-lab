@@ -1,15 +1,27 @@
-# Arquitetura v0.2
+# Architecture
 
-Tkinter controla seleção, sessão, cronômetro, gravação e revisão de texto. A interface nunca executa STT, TTS ou API na própria thread: resultados chegam por fila de eventos com identificador de geração para descartar respostas de sessões encerradas.
+Interview Lab is a source-distributed desktop beta. It uses Python 3.11/3.12, Tkinter, SoundDevice, Kokoro ONNX, a native local Whisper.cpp subprocess, and Maritaca's chat API.
 
-Fluxo: Maritaca (API) → pergunta → Kokoro ONNX (CPU) → fim da reprodução → captura PCM16 mono em RAM pelo SoundDevice → encerramento manual da gravação → Whisper.cpp (Vulkan) → texto editável → envio manual → próximo turno. A gravação e a síntese não executam em paralelo; não há transcrição contínua nem envio automático.
+## Interview loop
 
-`native/stt_runner.cpp` usa a API Whisper C. Um processo nativo residente é criado sob demanda na primeira resposta e reutilizado na sessão. Mensagens têm um cabeçalho de texto e PCM binário; resultados retornam em uma linha JSON. O subprocesso possui stderr separado (diagnóstico mantido em memória) e é destruído no encerramento. Falha nativa/time-out invalida o contexto; tentar novamente cria outro. Em Vulkan, exigimos o backend e a GPU esperada nos logs, sem fallback silencioso. CPU pode ser configurada explicitamente. O script setup_stt.sh vincula à biblioteca nativa do laboratório; o executável e os links para pesos não entram no Git.
+Maritaca (API) → question → Kokoro ONNX (CPU) → playback completes → PCM16 mono microphone capture in RAM → user ends capture → Whisper.cpp → editable text → explicit submission → next question.
 
-Whisper Small Q5_1, Vulkan, duas threads, contexto de áudio padrão, greedy best_of=1, idioma explícito e sem reaproveitar texto prévio são os padrões. Escolhidos com base nos benchmarks do i5-7200U + 930MX de 2 GiB. Na rodada de streaming residente, duas amostras com contexto integral no Small apresentaram latência média de 10,36 s e WER de 14,72%; janelas de 10 s reduzidas tiveram 1,49 s de atraso simulado ao final, mas WER de 33,72%. Portanto não integramos streaming nem contexto reduzido agora. Os números não são garantia para novas gravações.
+Tkinter manages state, input and time. STT, TTS and remote API requests run in background threads and return events through a queue with session-generation identifiers. Recording and audio playback do not overlap. There is no continuous streaming, automatic submission, cloud speech processing or audio storage.
 
-`interviewer.py` monta o contexto e `llm.py` encapsula o provedor; o histórico integral é reenviado a cada turno, aumentando o consumo de tokens.
+## Native runtime
 
-`session.py` persiste snapshots atomizados por arquivo JSON/Markdown em diretório privado XDG. O limite da entrevista é cooperativo: termina ao enviar a última resposta ou clicar Encerrar. Há limite de duração por gravação separado. Gravações bem-sucedidas são descartadas; falhas são preservadas em RAM para tentar novamente. Não há recuperação de sessão após interrupção além dos arquivos persistidos; gravações não persistem em caso de encerramento.
+`native/stt_runner.cpp` uses Whisper's C API. The worker loads the model once per interview on demand and receives a text header followed by PCM bytes. It emits line-delimited JSON results; native logs stay on stderr. The Windows runner uses binary-mode stdin/stdout to prevent byte translation and UTF-8 paths. Terminating the interview destroys the worker and releases resources.
 
-Não há armazenamento permanente de áudio, transmissão de PCM, análise automática ou servidor de rede local. O app usa apenas o provedor Maritaca para perguntas.
+Separate CPU/Vulkan builds use the same C++ source and pinned upstream commit. `native/CMakeLists.txt` supports portable static builds with conservative CPU flags, or local builds with native optimizations. The older Linux benchmark integration can compile just the worker against an existing shared whisper/ggml build. No executable/model is tracked in Git.
+
+STT defaults to Auto. It probes installed Vulkan runners for supported GGML device ordinals (avoiding assumptions about physical GPU order), prefers discrete GPUs, and verifies the selected backend in native logs. Auto falls back to the installed CPU worker on Vulkan failure, preserving the response in RAM; the actual backend is shown with the transcript. Explicit GPU mode rejects fallback. CPU and GPU use multilingual Small Q5_1 by default, full audio context, greedy best_of=1, explicit language and no text context from previous answers.
+
+In the original i5-7200U + 930MX 2 GiB benchmark, full-answer Small resident processing averaged 10.36 s with WER 14.72% on two samples. Reduced-context 10 s windowing had 1.49 s simulated tail latency but WER 33.72%. We therefore did not implement streaming/reduced context. These figures are specific to those samples/hardware and do not establish portable beta performance.
+
+## Configuration and storage
+
+Tracked config.toml contains defaults and paths. The Settings dialog writes per-user preferences (including API key, not encrypted) outside the repository. Credential precedence: process environment → private preferences → legacy .env. Linux uses XDG data home, Windows LocalAppData. JSON/Markdown session snapshots are saved after each turn; old Linux sessions keep the same location. On POSIX private files are written with mode 0600, folders with 0700; Windows uses the user's inherited directory access controls. The full submitted text history and job plan are sent to Maritaca for question generation. No additional remote service, analytics, or recording persistence is used.
+
+## Distribution
+
+The shell and PowerShell installers use uv's locked environment; the first setup downloads Kokoro weights and Whisper Small Q5_1 from their upstream locations. The app's own versioned CPU/Vulkan worker assets ship with licenses and SHA-256 checksums. The tag-triggered GitHub Actions workflow builds Windows and Linux CPU packages, tests each with a real model and two PCM requests, attempts GPU builds, and publishes a beta release only if both CPU packages exist. GPU compatibility remains a real-hardware test. See [installation](INSTALLATION.md).

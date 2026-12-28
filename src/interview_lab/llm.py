@@ -1,9 +1,10 @@
-import os
+from .config import ROOT
+from .preferences import get_api_key
 class Maritaca:
     def __init__(self, cfg):
         from openai import OpenAI
-        key = os.getenv('MARITACA_API_KEY')
-        if not key: raise ValueError('Preencha MARITACA_API_KEY no .env')
+        key = get_api_key(ROOT)
+        if not key: raise ValueError('Informe sua chave Maritaca em Configurações.')
         self.client = OpenAI(api_key=key, base_url=cfg['base_url'], timeout=cfg['timeout'], max_retries=0)
         self.model = cfg['model']
     def ask(self, messages):

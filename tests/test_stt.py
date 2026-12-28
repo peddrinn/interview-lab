@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import os
 import sys
+import subprocess
 from unittest.mock import patch
 
 from interview_lab.stt import SttEngine, SttError, verified_vulkan
@@ -37,13 +38,22 @@ class EngineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.runner = self.root/'mock-runner'
-        self.runner.write_text(MOCK_RUNNER)
+        self.runner.write_text(MOCK_RUNNER, encoding='utf-8')
         self.runner.chmod(0o700)
         self.engines = []
+        # Run the fixture as Python explicitly, not via a Unix shebang.
+        real_popen = subprocess.Popen
+        def launch(args, **kwargs):
+            if Path(args[0]) == self.runner:
+                args = [sys.executable, *args]
+            return real_popen(args, **kwargs)
+        self.patcher = patch('interview_lab.stt.subprocess.Popen', side_effect=launch)
+        self.patcher.start()
 
     def tearDown(self):
         for engine in self.engines:
             engine.close()
+        self.patcher.stop()
         self.temp.cleanup()
 
     def engine(self, model='model.bin', **kw):
@@ -108,7 +118,7 @@ class RecorderTests(unittest.TestCase):
 
 class PrivacyTests(unittest.TestCase):
     def test_default_sessions_outside_repository(self):
-        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{'XDG_DATA_HOME':d}):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{'XDG_DATA_HOME':d,'LOCALAPPDATA':d}):
             session=Session({'role':'PM'},'en',20)
             self.assertEqual(session.path.parent,Path(d)/'interview-lab'/'sessions')
             session.add('assistant','Q')
@@ -116,5 +126,6 @@ class PrivacyTests(unittest.TestCase):
             session.finish()
             for ext in ('.json','.md'):
                 p=session.path.with_suffix(ext)
-                self.assertEqual(p.stat().st_mode & 0o777,0o600)
+                if os.name != 'nt':
+                    self.assertEqual(p.stat().st_mode & 0o777,0o600)
             self.assertEqual(data_dir(),Path(d)/'interview-lab')

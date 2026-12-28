@@ -18,3 +18,10 @@ interviews/private/
 !/interviews/example_en.json
 !/interviews/example_pt.json
 !/interviews/template.json
+
+# Local builds and installer staging
+*.part
+*.new
+
+/staging/
+/dist/

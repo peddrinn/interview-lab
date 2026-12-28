@@ -3,7 +3,7 @@ import argparse
 import wave
 
 from interview_lab.config import settings
-from interview_lab.stt import SttEngine
+from interview_lab.stt import AdaptiveStt
 
 
 def main():
@@ -15,10 +15,10 @@ def main():
         if (f.getnchannels(),f.getsampwidth(),f.getframerate(),f.getcomptype()) != (1,2,16000,'NONE'):
             parser.error('Use WAV PCM16 mono 16 kHz.')
         pcm = f.readframes(f.getnframes())
-    engine = SttEngine(settings()['stt'])
+    engine = AdaptiveStt(settings()['stt'])
     try:
         result = engine.transcribe(pcm,args.language)
-        print(f'Backend: {engine.backend} | modelo carregado em {engine.load_s:.2f} s')
+        print(f'Backend: {result.backend or "local"}')
         print(f'Inferência: {result.infer_s:.2f} s | áudio: {len(pcm)/32000:.2f} s')
         print(result.text)
     finally:

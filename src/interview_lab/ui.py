@@ -3,19 +3,24 @@ import queue
 import threading
 import time
 import tkinter as tk
+import os
+import sys
+import subprocess
 from tkinter import ttk, filedialog, messagebox
 
-from .config import settings, load_plan
+from .config import ROOT, settings, load_plan
+from .preferences import get_api_key, save_preferences, stt_preferences
+from .paths import private_sessions_dir
 from .llm import Maritaca
 from .tts import Speech
 from .session import Session
 from .interviewer import messages
 from .recorder import Recorder
-from .stt import SttEngine
+from .stt import AdaptiveStt
 
 DEFAULT_STT = {
-    'backend': 'vulkan', 'model': 'models/ggml-small-q5_1.bin',
-    'vulkan_device': '1', 'gpu_name': 'NVIDIA GeForce 930MX',
+    'backend': 'auto', 'model': 'models/ggml-small-q5_1.bin',
+    'vulkan_device': 'auto', 'gpu_name': '',
     'threads': 2, 'timeout': 600, 'max_record_seconds': 300,
     'device': '',
 }
@@ -28,7 +33,8 @@ class App:
         root.geometry('820x720')
         root.minsize(640, 580)
         self.cfg = settings()
-        self.stt_cfg = {**DEFAULT_STT, **self.cfg.get('stt', {})}
+        self.base_stt_cfg = {**DEFAULT_STT, **self.cfg.get('stt', {})}
+        self.stt_cfg = stt_preferences(self.base_stt_cfg)
         self.speech = Speech(self.cfg['tts'])
         self.events = queue.Queue()
         self.session = None
@@ -40,7 +46,7 @@ class App:
         self.engine = None
         self.last_recording = None
         self.stt_error = ''
-        self.path = tk.StringVar(value='interviews/example_en.json')
+        self.path = tk.StringVar(value=str(ROOT/'interviews/example_en.json'))
         self.lang = tk.StringVar(value='en')
         self.voice = tk.StringVar()
         self.duration = tk.StringVar(value='20')
@@ -49,7 +55,14 @@ class App:
 
         frame = ttk.Frame(root, padding=16)
         frame.pack(fill='both', expand=True)
-        ttk.Label(frame, text='Interview Lab', font=('Sans', 20)).pack(anchor='w')
+        header = ttk.Frame(frame)
+        header.pack(fill='x')
+        ttk.Label(header, text='Interview Lab', font=('Sans', 20)).pack(side='left')
+        self.settings_button = ttk.Button(header, text='Configurações', command=self.open_settings)
+        self.settings_button.pack(side='right')
+        ttk.Button(header, text='Abrir sessões', command=self.open_sessions).pack(side='right', padx=8)
+        self.backend_label = tk.StringVar(value=self.backend_summary())
+        ttk.Label(frame, textvariable=self.backend_label).pack(anchor='w')
         row = ttk.Frame(frame)
         row.pack(fill='x', pady=8)
         self.plan_entry = ttk.Entry(row, textvariable=self.path)
@@ -104,6 +117,68 @@ class App:
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.refresh()
         root.after(100, self.poll)
+        if not get_api_key(ROOT):
+            root.after_idle(self.open_settings)
+
+    def backend_summary(self):
+        labels = {'auto': 'Automático (GPU Vulkan ou CPU)', 'vulkan': 'GPU Vulkan', 'cpu': 'CPU'}
+        return 'Reconhecimento de voz: ' + labels.get(self.stt_cfg.get('backend'), 'Automático')
+
+    def open_settings(self):
+        if self.session:
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title('Configurações')
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        form = ttk.Frame(dialog, padding=18)
+        form.pack(fill='both', expand=True)
+        ttk.Label(form, text='Chave da API Maritaca').pack(anchor='w')
+        env_override = bool(os.environ.get('MARITACA_API_KEY', '').strip())
+        caption = ('Variável de ambiente ativa; ela tem prioridade.' if env_override
+                   else 'Chave já configurada. Deixe vazio para manter.' if get_api_key(ROOT)
+                   else 'Insira sua própria chave para começar.')
+        ttk.Label(form, text=caption, wraplength=360).pack(anchor='w', pady=(2, 5))
+        key = tk.StringVar()
+        entry = ttk.Entry(form, textvariable=key, show='*', width=42)
+        entry.pack(fill='x')
+        ttk.Label(form, text='A chave é armazenada localmente, sem criptografia.').pack(anchor='w', pady=(2, 12))
+        ttk.Label(form, text='Processamento de voz').pack(anchor='w')
+        choices = {'Automático (preferir GPU)': 'auto', 'GPU Vulkan (sem fallback)': 'vulkan', 'CPU': 'cpu'}
+        initial = next((label for label, mode in choices.items()
+                        if mode == self.stt_cfg.get('backend')), next(iter(choices)))
+        mode = tk.StringVar(value=initial)
+        ttk.Combobox(form, textvariable=mode, values=list(choices), state='readonly', width=34).pack(fill='x', pady=(3, 6))
+        ttk.Label(form, text='Automático usa CPU caso não encontre uma GPU Vulkan funcional. GPU exige o runner Vulkan instalado.',
+                  wraplength=360).pack(anchor='w')
+        def save():
+            changes = {'backend': choices[mode.get()]}
+            if key.get().strip():
+                changes['api_key'] = key.get().strip()
+            try:
+                save_preferences(changes)
+                self.stt_cfg = stt_preferences(self.base_stt_cfg)
+                self.backend_label.set(self.backend_summary())
+                self.status.set('Configurações salvas.')
+                dialog.destroy()
+            except Exception as exc:
+                messagebox.showerror('Erro ao salvar', str(exc), parent=dialog)
+        buttons = ttk.Frame(form)
+        buttons.pack(fill='x', pady=(12, 0))
+        ttk.Button(buttons, text='Cancelar', command=dialog.destroy).pack(side='right')
+        ttk.Button(buttons, text='Salvar', command=save).pack(side='right', padx=6)
+        dialog.grab_set()
+        entry.focus_set()
+
+    def open_sessions(self):
+        path = private_sessions_dir()
+        try:
+            if sys.platform == 'win32':
+                os.startfile(str(path))
+            else:
+                subprocess.Popen(['xdg-open', str(path)])
+        except OSError as exc:
+            messagebox.showinfo('Sessões', str(path)+'\n'+str(exc))
 
     @property
     def recording(self):
@@ -139,6 +214,7 @@ class App:
         can_record = ready and not self.pending_question and self.stt_available
         states = [
             (self.start, not active and not self.audio),
+            (self.settings_button, not active),
             (self.submit, ready and not self.pending_question),
             (self.retry, ready and self.pending_question),
             (self.repeat, ready and not self.pending_question),
@@ -163,13 +239,16 @@ class App:
             duration = int(self.duration.get())
             if not 1 <= duration <= 180:
                 raise ValueError('Duração deve ser de 1 a 180 minutos.')
+            if not get_api_key(ROOT):
+                self.open_settings()
+                return
             self.llm = Maritaca(self.cfg['llm'])
             self.stt_error = ''
             try:
                 self.recorder = Recorder(self.stt_cfg.get('device'), self.stt_cfg.get('max_record_seconds',300))
-                self.engine = SttEngine(self.stt_cfg)
+                self.engine = AdaptiveStt(self.stt_cfg)
                 if not self.engine.available():
-                    self.stt_error = 'STT não configurado; execute scripts/setup_stt.sh. Entrada manual disponível.'
+                    self.stt_error = 'STT não configurado; execute o instalador (README). Entrada manual disponível.'
             except Exception as exc:
                 self.recorder = self.engine = None
                 self.stt_error = f'STT indisponível: {exc}'
@@ -342,7 +421,7 @@ class App:
                         self.answer.insert('end-1c',' ')
                     self.answer.insert('end-1c',result.text)
                     self.last_recording = None
-                    note = f'Transcrição em {result.infer_s:.1f} s. Revise e envie.'
+                    note = f'Transcrição em {result.infer_s:.1f} s ({result.backend or "STT local"}). Revise e envie.'
                     if warning:
                         note += f' Aviso de captura: {warning}'
                     self.status.set(note)
